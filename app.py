@@ -2,7 +2,7 @@
 # ⚽ FOOTBALL HALL OF FAME - USER MANUAL & CHEAT SHEET
 # ==============================================================================
 #
-# 🚀 1. HOW TO RUN THE APP:
+# 🚀 1. HOW TO RUN THE APP LOCALLY:
 #    - Open VS Code in your 'HallOfFame' folder.
 #    - Open the terminal (Ctrl + ~).
 #    - Type: streamlit run app.py
@@ -14,7 +14,7 @@
 #    - You DO NOT need to press Ctrl+S to save player data. SQLite saves it live!
 #    - (If you edit this app.py code file in VS Code, press Ctrl+S to save the code changes).
 #
-# 🛑 3. HOW TO SAFELY STOP AND CLOSE THE APP:
+# 🛑 3. HOW TO SAFELY STOP AND CLOSE THE LOCAL APP:
 #    - Step 1: Close the browser tab.
 #    - Step 2: Go to your VS Code terminal and press 'Ctrl + C' on your keyboard.
 #              This shuts down the local Streamlit server and safely closes all database connections.
@@ -24,6 +24,7 @@
 import sqlite3
 import pandas as pd
 import streamlit as st
+import os
 
 st.set_page_config(page_title="Football Hall of Fame", layout="wide")
 
@@ -230,12 +231,12 @@ with tab4:
     conn.close()
 
 # -------------------------------------------------------------
-# TAB 5: EDIT & DELETE DATA
+# TAB 5: EDIT, DELETE & BACKUP DATA
 # -------------------------------------------------------------
 with tab5:
-    st.header("✏️ Edit & Delete Data")
+    st.header("✏️ Edit, Delete & Backup Data")
     
-    sub_tab1, sub_tab2 = st.tabs(["✏️ Edit Data", "🗑️ Delete Data"])
+    sub_tab1, sub_tab2, sub_tab3 = st.tabs(["✏️ Edit Data", "🗑️ Delete Data", "💾 Backup Database"])
     
     all_positions = ["GK", "CB", "LB", "RB", "LWB", "RWB", "CDM", "CM", "CAM", "LM", "RM", "LW", "RW", "ST", "CF"]
 
@@ -244,7 +245,6 @@ with tab5:
         st.subheader("Edit Player Details")
         conn = get_connection()
         
-        # Load player info for edit dropdown
         players_query = """
             SELECT p.player_id, p.full_name, p.nation_id, p.position, s.team_id, s.max_ovr, n.nation_name, t.team_name
             FROM Players p
@@ -257,31 +257,25 @@ with tab5:
         teams_df = pd.read_sql_query("SELECT * FROM Teams ORDER BY team_name", conn)
 
         if not players_df.empty:
-            # Map player selection label
             players_df['display_label'] = players_df['full_name'] + " (" + players_df['team_name'].fillna('No Team') + ")"
             selected_player_label = st.selectbox("Select Player to Edit", players_df['display_label'])
 
-            # Selected player data row
             p_data = players_df[players_df['display_label'] == selected_player_label].iloc[0]
 
             with st.form("edit_player_form"):
                 updated_name = st.text_input("Player Name", value=p_data['full_name'])
                 
-                # Default Nation Index
                 nat_list = nations_df['nation_name'].tolist()
                 default_nat_idx = nat_list.index(p_data['nation_name']) if p_data['nation_name'] in nat_list else 0
                 updated_nation = st.selectbox("Nation", nat_list, index=default_nat_idx)
 
-                # Default Positions List
                 curr_positions = [pos.strip() for pos in str(p_data['position']).split(",") if pos.strip() in all_positions]
                 updated_positions = st.multiselect("Positions (Select up to 3)", all_positions, default=curr_positions, max_selections=3)
 
-                # Default Team Index
                 team_list = teams_df['team_name'].tolist()
                 default_team_idx = team_list.index(p_data['team_name']) if p_data['team_name'] in team_list else 0
                 updated_team = st.selectbox("Club Managed At", team_list, index=default_team_idx)
 
-                # Peak OVR
                 curr_ovr = int(p_data['max_ovr']) if pd.notnull(p_data['max_ovr']) else 85
                 updated_ovr = st.number_input("Peak Overall (OVR)", min_value=40, max_value=99, value=curr_ovr)
 
@@ -292,14 +286,12 @@ with tab5:
                         new_tm_id = int(teams_df[teams_df['team_name'] == updated_team]['team_id'].values[0])
 
                         cursor = conn.cursor()
-                        # Update Players table
                         cursor.execute("""
                             UPDATE Players 
                             SET full_name = ?, nation_id = ?, position = ? 
                             WHERE player_id = ?
                         """, (updated_name.strip(), new_nat_id, pos_str, int(p_data['player_id'])))
 
-                        # Update Stints table
                         cursor.execute("""
                             UPDATE Stints 
                             SET team_id = ?, max_ovr = ? 
@@ -316,7 +308,6 @@ with tab5:
 
         st.divider()
 
-        # EDIT TEAM / NATION NAMES
         col_t, col_n = st.columns(2)
         with col_t:
             st.subheader("Edit Team Name")
@@ -351,7 +342,6 @@ with tab5:
         col1, col2 = st.columns(2)
         conn = get_connection()
 
-        # DELETE PLAYERS
         with col1:
             st.subheader("Delete a Player")
             del_players_df = pd.read_sql_query("""
@@ -375,7 +365,6 @@ with tab5:
             else:
                 st.info("No players to delete.")
 
-        # DELETE TEAMS / NATIONS
         with col2:
             st.subheader("Delete Team or Nation")
             
@@ -405,3 +394,21 @@ with tab5:
                     st.rerun()
 
         conn.close()
+
+    # --- SUB-TAB 3: BACKUP DATABASE ---
+    with sub_tab3:
+        st.subheader("💾 Download Database Backup")
+        st.write("Click below to download the latest copy of your database (`fifa_hof.db`) to your phone or PC.")
+        
+        db_path = "fifa_hof.db"
+        if os.path.exists(db_path):
+            with open(db_path, "rb") as fp:
+                st.download_button(
+                    label="📥 Download fifa_hof.db",
+                    data=fp,
+                    file_name="fifa_hof.db",
+                    mime="application/x-sqlite3",
+                    type="primary"
+                )
+        else:
+            st.error("Database file not found.")
