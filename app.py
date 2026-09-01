@@ -1,3 +1,7 @@
+# ==============================================================================
+# ⚽ FOOTBALL HALL OF FAME DASHBOARD
+# ==============================================================================
+
 import sqlite3
 import pandas as pd
 import streamlit as st
@@ -21,7 +25,7 @@ tab1, tab2, tab3, tab4, tab5 = st.tabs([
     "✏️ Edit & Delete Data"
 ])
 
-# Position compatibility helper function
+# Position compatibility helper
 POSITION_GROUPS = {
     "GK": ["GK"],
     "CB": ["CB"],
@@ -167,7 +171,7 @@ with tab2:
         st.info("No players recorded yet. Add some in the first tab!")
 
 # -------------------------------------------------------------
-# TAB 3: BEST XI BUILDER (3 Sections, Smart Filters, Visual Pitch)
+# TAB 3: BEST XI BUILDER
 # -------------------------------------------------------------
 with tab3:
     st.header("⭐ Best XI Tactical Builder")
@@ -176,7 +180,6 @@ with tab3:
     
     conn = get_connection()
     
-    # Filter players based on category selection
     players_raw = pd.read_sql_query("""
         SELECT p.player_id, p.full_name, p.position, n.nation_name, t.team_name, MAX(s.max_ovr) as max_ovr
         FROM Players p
@@ -211,7 +214,6 @@ with tab3:
         with col_form:
             preset_formation = st.selectbox("Tactical Preset", ["4-3-3", "4-2-3-1", "4-4-2", "3-5-2"])
 
-        # Determine slots based on formation
         if preset_formation == "4-3-3":
             slots_config = {"GK": "GK", "LB": "LB", "CB1": "CB", "CB2": "CB", "RB": "RB", "CM1": "CM", "CM2": "CM", "CAM": "CAM", "LW": "LW", "ST1": "ST", "RW": "RW"}
         elif preset_formation == "4-2-3-1":
@@ -228,29 +230,38 @@ with tab3:
         selected_player_ids = set()
         player_ovrs = []
 
-        # PITCH UI LAYOUT
-        st.markdown("### 🏟️ Squad Selection Board")
+        # PITCH UI STYLING & BOARD
+        st.markdown("""
+        <style>
+        .pitch-zone {
+            background: rgba(27, 67, 50, 0.25);
+            border-radius: 8px;
+            padding: 8px 12px;
+            margin-bottom: 12px;
+            border-left: 4px solid #2d6a4f;
+        }
+        </style>
+        """, unsafe_allow_html=True)
+
+        st.markdown("### 🏟️ Tactical Pitch Board")
         
-        # Group slots by zone
         attack_slots = {k: v for k, v in slots_config.items() if v in ["LW", "RW", "ST", "CF"]}
         mid_slots = {k: v for k, v in slots_config.items() if v in ["CM", "CAM", "CDM", "LM", "RM"]}
         def_slots = {k: v for k, v in slots_config.items() if v in ["CB", "LB", "RB", "LWB", "RWB"]}
         gk_slots = {k: v for k, v in slots_config.items() if v == "GK"}
 
-        def render_slot_row(zone_name, slots_dict):
-            st.markdown(f"**{zone_name}**")
+        def render_slot_row(zone_name, slots_dict, icon):
+            st.markdown(f"<div class='pitch-zone'><b>{icon} {zone_name}</b></div>", unsafe_allow_html=True)
             cols = st.columns(max(len(slots_dict), 1))
             for idx, (slot_key, target_pos) in enumerate(slots_dict.items()):
                 with cols[idx]:
-                    # Filter compatible players
                     eligible_df = players_raw[players_raw['position'].apply(lambda p: is_position_compatible(target_pos, p))]
-                    # Exclude already selected players
                     eligible_df = eligible_df[~eligible_df['player_id'].isin(selected_player_ids)]
 
                     options_map = {f"{row['full_name']} ({row['position']} - OVR {row['max_ovr']})": row['player_id'] for _, row in eligible_df.iterrows()}
                     options_list = ["-- Select Player --"] + list(options_map.keys())
 
-                    choice = st.selectbox(f"Slot: {slot_key} ({target_pos})", options_list, key=f"pitch_{slot_key}")
+                    choice = st.selectbox(f"📍 {slot_key} ({target_pos})", options_list, key=f"pitch_{slot_key}")
                     if choice != "-- Select Player --":
                         p_id = options_map[choice]
                         squad_selection[slot_key] = p_id
@@ -258,12 +269,11 @@ with tab3:
                         p_ovr = int(players_raw[players_raw['player_id'] == p_id]['max_ovr'].values[0])
                         player_ovrs.append(p_ovr)
 
-        render_slot_row("⚡ Forwards", attack_slots)
-        render_slot_row("⚙️ Midfielders", mid_slots)
-        render_slot_row("🛡️ Defenders", def_slots)
-        render_slot_row("🧤 Goalkeeper", gk_slots)
+        render_slot_row("Attackers", attack_slots, "⚡")
+        render_slot_row("Midfielders", mid_slots, "⚙️")
+        render_slot_row("Defenders", def_slots, "🛡️")
+        render_slot_row("Goalkeeper", gk_slots, "🧤")
 
-        # Overview Stats & Captain Selection
         st.divider()
         col_ovr, col_cap = st.columns(2)
         
@@ -278,11 +288,9 @@ with tab3:
         if st.button("💾 Save Best XI Squad", type="primary"):
             if xi_name and len(squad_selection) > 0:
                 cursor = conn.cursor()
-                # Remove existing squad with same name if overwriting
                 cursor.execute("DELETE FROM BestXIs WHERE xi_name = ?", (xi_name.strip(),))
                 
                 for slot, pid in squad_selection.items():
-                    is_cap = 1 if captain_name == players_raw[players_raw['player_id'] == pid]['full_name'].values[0] else 0
                     cursor.execute("""
                         INSERT INTO BestXIs (xi_name, formation, slot_position, player_id)
                         VALUES (?, ?, ?, ?)
@@ -295,7 +303,7 @@ with tab3:
     conn.close()
 
 # -------------------------------------------------------------
-# TAB 4: VIEW & EDIT SAVED BEST XIs
+# TAB 4: VIEW SAVED BEST XIs
 # -------------------------------------------------------------
 with tab4:
     st.header("📋 Saved Best XIs")
@@ -305,13 +313,14 @@ with tab4:
     if not xi_list_df.empty:
         col_sel, col_del = st.columns([3, 1])
         with col_sel:
-            chosen_xi = st.selectbox("Select Squad to View", xi_list_df['xi_name'])
+            chosen_xi = st.selectbox("🎯 Select Squad to View:", xi_list_df['xi_name'])
         
         detail_query = """
             SELECT 
-                b.slot_position AS "Position Slot",
+                b.slot_position AS "Slot",
+                b.formation AS "Formation",
                 p.full_name AS "Player Name",
-                p.position AS "Eligible Positions",
+                p.position AS "Positions",
                 n.nation_name AS "Nation",
                 s.max_ovr AS "Peak OVR"
             FROM BestXIs b
@@ -323,11 +332,57 @@ with tab4:
         """
         squad_df = pd.read_sql_query(detail_query, conn, params=(chosen_xi,))
         
-        st.subheader(f"Squad Overview: {chosen_xi}")
         if not squad_df.empty:
+            formation_used = squad_df["Formation"].iloc[0] if "Formation" in squad_df.columns else "Custom"
             avg_rating = round(squad_df["Peak OVR"].mean(), 1)
-            st.info(f"📊 **Average Squad Rating:** {avg_rating} OVR")
-            st.table(squad_df)
+            
+            st.markdown(f"### 🏟️ {chosen_xi}")
+            st.caption(f"⚙️ **System:** {formation_used} | ⭐ **Team Rating:** {avg_rating} OVR")
+            
+            st.markdown("""
+            <style>
+            .pitch-card {
+                background: linear-gradient(135deg, #1b4332 0%, #081c15 100%);
+                border: 2px solid #52b788;
+                border-radius: 10px;
+                padding: 10px;
+                text-align: center;
+                margin-bottom: 10px;
+                color: white;
+            }
+            .player-title { font-weight: bold; font-size: 14px; color: #d8f3dc; }
+            .player-sub { font-size: 11px; color: #b7e4c7; }
+            </style>
+            """, unsafe_allow_html=True)
+
+            attack_df = squad_df[squad_df['Slot'].str.contains('ST|CF|LW|RW', regex=True)]
+            mid_df = squad_df[squad_df['Slot'].str.contains('CM|CAM|CDM|LM|RM', regex=True)]
+            def_df = squad_df[squad_df['Slot'].str.contains('CB|LB|RB|LWB|RWB', regex=True)]
+            gk_df = squad_df[squad_df['Slot'].str.contains('GK', regex=True)]
+
+            def render_pitch_row(zone_title, row_df):
+                if not row_df.empty:
+                    st.markdown(f"**{zone_title}**")
+                    cols = st.columns(len(row_df))
+                    for idx, (_, row) in enumerate(row_df.iterrows()):
+                        with cols[idx]:
+                            st.markdown(f"""
+                            <div class="pitch-card">
+                                <div class="player-title">{row['Player Name']}</div>
+                                <div class="player-sub">📍 {row['Slot']} | 🌟 {row['Peak OVR']} OVR</div>
+                                <div class="player-sub">🏳️ {row['Nation']}</div>
+                            </div>
+                            """, unsafe_allow_html=True)
+
+            render_pitch_row("⚡ Forwards", attack_df)
+            render_pitch_row("⚙️ Midfielders", mid_df)
+            render_pitch_row("🛡️ Defenders", def_df)
+            render_pitch_row("🧤 Goalkeeper", gk_df)
+
+            st.divider()
+
+            with st.expander("📊 View Detailed Squad Table"):
+                st.table(squad_df[["Slot", "Player Name", "Positions", "Nation", "Peak OVR"]])
 
         with col_del:
             st.write(" ")
@@ -338,7 +393,7 @@ with tab4:
                 st.success(f"Deleted squad '{chosen_xi}'")
                 st.rerun()
     else:
-        st.info("No Best XI squads saved yet.")
+        st.info("No Best XI squads saved yet. Build one in Tab 3!")
 
     conn.close()
 
