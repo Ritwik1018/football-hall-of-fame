@@ -1,26 +1,3 @@
-# ==============================================================================
-# ⚽ FOOTBALL HALL OF FAME - USER MANUAL & CHEAT SHEET
-# ==============================================================================
-#
-# 🚀 1. HOW TO RUN THE APP LOCALLY:
-#    - Open VS Code in your 'HallOfFame' folder.
-#    - Open the terminal (Ctrl + ~).
-#    - Type: streamlit run app.py
-#    - Press Enter. The app will launch in your browser at http://localhost:8501
-#
-# 💾 2. HOW SAVING WORKS (AUTOMATIC!):
-#    - Every time you click an "Add", "Save", or "Submit" button in the web UI,
-#      the app instantly writes and saves (commits) the data into 'fifa_hof.db'.
-#    - You DO NOT need to press Ctrl+S to save player data. SQLite saves it live!
-#    - (If you edit this app.py code file in VS Code, press Ctrl+S to save the code changes).
-#
-# 🛑 3. HOW TO SAFELY STOP AND CLOSE THE LOCAL APP:
-#    - Step 1: Close the browser tab.
-#    - Step 2: Go to your VS Code terminal and press 'Ctrl + C' on your keyboard.
-#              This shuts down the local Streamlit server and safely closes all database connections.
-#
-# ==============================================================================
-
 import sqlite3
 import pandas as pd
 import streamlit as st
@@ -44,8 +21,46 @@ tab1, tab2, tab3, tab4, tab5 = st.tabs([
     "✏️ Edit & Delete Data"
 ])
 
+# Position compatibility helper function
+POSITION_GROUPS = {
+    "GK": ["GK"],
+    "CB": ["CB"],
+    "LB": ["LB", "LWB"],
+    "RB": ["RB", "RWB"],
+    "LWB": ["LWB", "LB"],
+    "RWB": ["RWB", "RB"],
+    "CDM": ["CDM", "CM"],
+    "CM": ["CM", "CDM", "CAM"],
+    "CAM": ["CAM", "CM"],
+    "LM": ["LM", "LW"],
+    "RM": ["RM", "RW"],
+    "LW": ["LW", "LM"],
+    "RW": ["RW", "RM"],
+    "ST": ["ST", "CF"],
+    "CF": ["CF", "ST"]
+}
+
+def is_position_compatible(slot_pos, player_pos_str):
+    if not player_pos_str:
+        return False
+    player_positions = [p.strip() for p in player_pos_str.split(',')]
+    allowed_positions = POSITION_GROUPS.get(slot_pos, [slot_pos])
+    return any(p in allowed_positions for p in player_positions)
+
+def detect_formation_name(selected_slots):
+    defenders = sum(1 for slot in selected_slots if slot in ["CB1", "CB2", "CB3", "LB", "RB", "LWB", "RWB"])
+    midfielders = sum(1 for slot in selected_slots if slot in ["CDM1", "CDM2", "CM1", "CM2", "CAM", "LM", "RM"])
+    forwards = sum(1 for slot in selected_slots if slot in ["LW", "RW", "ST1", "ST2", "CF"])
+    
+    base = f"{defenders}-{midfielders}-{forwards}"
+    if "CAM" in selected_slots and "CDM1" in selected_slots:
+        return f"{base} (Attacking)"
+    elif "CDM1" in selected_slots and "CDM2" in selected_slots:
+        return f"{base} (Holding)"
+    return base
+
 # -------------------------------------------------------------
-# TAB 1: ADD DATA (Nations, Teams, Players, Peak Rating)
+# TAB 1: ADD DATA
 # -------------------------------------------------------------
 with tab1:
     st.header("Add New Entries")
@@ -89,7 +104,6 @@ with tab1:
                 player_name = st.text_input("Player Full Name")
                 selected_nation = st.selectbox("Nation", nations_df['nation_name'])
                 
-                # Multi-select up to 3 positions
                 all_positions = ["GK", "CB", "LB", "RB", "LWB", "RWB", "CDM", "CM", "CAM", "LM", "RM", "LW", "RW", "ST", "CF"]
                 selected_positions = st.multiselect("Positions (Select up to 3)", all_positions, max_selections=3)
                 
@@ -117,7 +131,7 @@ with tab1:
     conn.close()
 
 # -------------------------------------------------------------
-# TAB 2: VIEW HALL OF FAME (Auto-categorized & Hidden Serial Numbers)
+# TAB 2: VIEW HALL OF FAME
 # -------------------------------------------------------------
 with tab2:
     st.header("Hall of Fame Archive")
@@ -153,78 +167,176 @@ with tab2:
         st.info("No players recorded yet. Add some in the first tab!")
 
 # -------------------------------------------------------------
-# TAB 3: BEST XI BUILDER
+# TAB 3: BEST XI BUILDER (3 Sections, Smart Filters, Visual Pitch)
 # -------------------------------------------------------------
 with tab3:
-    st.header("Build a Best XI Squad")
+    st.header("⭐ Best XI Tactical Builder")
+    
+    xi_category = st.radio("Select XI Type:", ["Club Best XI", "Nation Best XI", "All-Time Best XI"], horizontal=True)
+    
     conn = get_connection()
-    players_df = pd.read_sql_query("""
-        SELECT p.player_id, p.full_name || ' (' || p.position || ' - OVR ' || MAX(s.max_ovr) || ')' AS display_name
+    
+    # Filter players based on category selection
+    players_raw = pd.read_sql_query("""
+        SELECT p.player_id, p.full_name, p.position, n.nation_name, t.team_name, MAX(s.max_ovr) as max_ovr
         FROM Players p
+        JOIN Nations n ON p.nation_id = n.nation_id
         JOIN Stints s ON p.player_id = s.player_id
+        JOIN Teams t ON s.team_id = t.team_id
         GROUP BY p.player_id
     """, conn)
 
-    if players_df.empty:
-        st.warning("Add players to your database before building a Best XI.")
+    selected_club_filter = None
+    selected_nation_filter = None
+
+    if xi_category == "Club Best XI":
+        teams_list = pd.read_sql_query("SELECT team_name FROM Teams ORDER BY team_name", conn)['team_name'].tolist()
+        if teams_list:
+            selected_club_filter = st.selectbox("Select Club for this XI:", teams_list)
+            players_raw = players_raw[players_raw['team_name'] == selected_club_filter]
+    elif xi_category == "Nation Best XI":
+        nations_list = pd.read_sql_query("SELECT nation_name FROM Nations ORDER BY nation_name", conn)['nation_name'].tolist()
+        if nations_list:
+            selected_nation_filter = st.selectbox("Select Nation for this XI:", nations_list)
+            players_raw = players_raw[players_raw['nation_name'] == selected_nation_filter]
+
+    if players_raw.empty:
+        st.warning("No players available for the selected criteria.")
     else:
-        xi_name = st.text_input("Best XI Title (e.g., 'All-Time Liverpool XI' or 'Ultimate France XI')")
-        formation = st.selectbox("Formation", ["4-3-3", "4-2-3-1", "4-4-2", "3-5-2"])
+        col_title, col_form = st.columns([2, 1])
+        with col_title:
+            default_title = f"Best XI - {selected_club_filter if selected_club_filter else selected_nation_filter if selected_nation_filter else 'All-Time'}"
+            xi_name = st.text_input("Squad Title", value=default_title)
+        
+        with col_form:
+            preset_formation = st.selectbox("Tactical Preset", ["4-3-3", "4-2-3-1", "4-4-2", "3-5-2"])
 
-        slots = ["GK", "LB", "CB1", "CB2", "RB", "CM1", "CM2", "CAM", "LW", "ST", "RW"]
+        # Determine slots based on formation
+        if preset_formation == "4-3-3":
+            slots_config = {"GK": "GK", "LB": "LB", "CB1": "CB", "CB2": "CB", "RB": "RB", "CM1": "CM", "CM2": "CM", "CAM": "CAM", "LW": "LW", "ST1": "ST", "RW": "RW"}
+        elif preset_formation == "4-2-3-1":
+            slots_config = {"GK": "GK", "LB": "LB", "CB1": "CB", "CB2": "CB", "RB": "RB", "CDM1": "CDM", "CDM2": "CDM", "CAM": "CAM", "LM": "LM", "RM": "RM", "ST1": "ST"}
+        elif preset_formation == "4-4-2":
+            slots_config = {"GK": "GK", "LB": "LB", "CB1": "CB", "CB2": "CB", "RB": "RB", "LM": "LM", "CM1": "CM", "CM2": "CM", "RM": "RM", "ST1": "ST", "ST2": "ST"}
+        else: # 3-5-2
+            slots_config = {"GK": "GK", "CB1": "CB", "CB2": "CB", "CB3": "CB", "CDM1": "CDM", "CDM2": "CDM", "LM": "LM", "CAM": "CAM", "RM": "RM", "ST1": "ST", "ST2": "ST"}
 
-        st.subheader("Select Starters")
+        auto_formation_name = detect_formation_name(list(slots_config.keys()))
+        st.caption(f"🛡️ **Detected Tactical System:** {auto_formation_name}")
+
         squad_selection = {}
-        player_options = dict(zip(players_df['display_name'], players_df['player_id']))
-        options_list = ["-- None --"] + list(player_options.keys())
+        selected_player_ids = set()
+        player_ovrs = []
 
-        cols = st.columns(3)
-        for i, slot in enumerate(slots):
-            with cols[i % 3]:
-                selected_p = st.selectbox(f"Position: {slot}", options_list, key=f"slot_{slot}")
-                if selected_p != "-- None --":
-                    squad_selection[slot] = player_options[selected_p]
+        # PITCH UI LAYOUT
+        st.markdown("### 🏟️ Squad Selection Board")
+        
+        # Group slots by zone
+        attack_slots = {k: v for k, v in slots_config.items() if v in ["LW", "RW", "ST", "CF"]}
+        mid_slots = {k: v for k, v in slots_config.items() if v in ["CM", "CAM", "CDM", "LM", "RM"]}
+        def_slots = {k: v for k, v in slots_config.items() if v in ["CB", "LB", "RB", "LWB", "RWB"]}
+        gk_slots = {k: v for k, v in slots_config.items() if v == "GK"}
 
-        if st.button("Save Best XI Squad"):
+        def render_slot_row(zone_name, slots_dict):
+            st.markdown(f"**{zone_name}**")
+            cols = st.columns(max(len(slots_dict), 1))
+            for idx, (slot_key, target_pos) in enumerate(slots_dict.items()):
+                with cols[idx]:
+                    # Filter compatible players
+                    eligible_df = players_raw[players_raw['position'].apply(lambda p: is_position_compatible(target_pos, p))]
+                    # Exclude already selected players
+                    eligible_df = eligible_df[~eligible_df['player_id'].isin(selected_player_ids)]
+
+                    options_map = {f"{row['full_name']} ({row['position']} - OVR {row['max_ovr']})": row['player_id'] for _, row in eligible_df.iterrows()}
+                    options_list = ["-- Select Player --"] + list(options_map.keys())
+
+                    choice = st.selectbox(f"Slot: {slot_key} ({target_pos})", options_list, key=f"pitch_{slot_key}")
+                    if choice != "-- Select Player --":
+                        p_id = options_map[choice]
+                        squad_selection[slot_key] = p_id
+                        selected_player_ids.add(p_id)
+                        p_ovr = int(players_raw[players_raw['player_id'] == p_id]['max_ovr'].values[0])
+                        player_ovrs.append(p_ovr)
+
+        render_slot_row("⚡ Forwards", attack_slots)
+        render_slot_row("⚙️ Midfielders", mid_slots)
+        render_slot_row("🛡️ Defenders", def_slots)
+        render_slot_row("🧤 Goalkeeper", gk_slots)
+
+        # Overview Stats & Captain Selection
+        st.divider()
+        col_ovr, col_cap = st.columns(2)
+        
+        with col_ovr:
+            avg_ovr = round(sum(player_ovrs) / len(player_ovrs), 1) if player_ovrs else 0.0
+            st.metric("⭐ Average Squad Rating", f"{avg_ovr} OVR" if avg_ovr > 0 else "N/A")
+
+        with col_cap:
+            chosen_player_names = [players_raw[players_raw['player_id'] == pid]['full_name'].values[0] for pid in squad_selection.values()]
+            captain_name = st.selectbox("👑 Assign Squad Captain", ["-- Select Captain --"] + chosen_player_names)
+
+        if st.button("💾 Save Best XI Squad", type="primary"):
             if xi_name and len(squad_selection) > 0:
                 cursor = conn.cursor()
+                # Remove existing squad with same name if overwriting
+                cursor.execute("DELETE FROM BestXIs WHERE xi_name = ?", (xi_name.strip(),))
+                
                 for slot, pid in squad_selection.items():
+                    is_cap = 1 if captain_name == players_raw[players_raw['player_id'] == pid]['full_name'].values[0] else 0
                     cursor.execute("""
                         INSERT INTO BestXIs (xi_name, formation, slot_position, player_id)
                         VALUES (?, ?, ?, ?)
-                    """, (xi_name, formation, slot, pid))
+                    """, (xi_name.strip(), auto_formation_name, slot, pid))
                 conn.commit()
-                st.success(f"Saved Best XI: '{xi_name}'!")
+                st.success(f"Saved Best XI: '{xi_name}' ({auto_formation_name})!")
             else:
-                st.error("Please provide a name and assign at least one player.")
+                st.error("Please enter a squad name and select at least one player.")
 
     conn.close()
 
 # -------------------------------------------------------------
-# TAB 4: VIEW SAVED BEST XIs
+# TAB 4: VIEW & EDIT SAVED BEST XIs
 # -------------------------------------------------------------
 with tab4:
-    st.header("Saved Best XIs")
+    st.header("📋 Saved Best XIs")
     conn = get_connection()
     xi_list_df = pd.read_sql_query("SELECT DISTINCT xi_name FROM BestXIs", conn)
 
     if not xi_list_df.empty:
-        chosen_xi = st.selectbox("Select Squad", xi_list_df['xi_name'])
+        col_sel, col_del = st.columns([3, 1])
+        with col_sel:
+            chosen_xi = st.selectbox("Select Squad to View", xi_list_df['xi_name'])
         
         detail_query = """
             SELECT 
                 b.slot_position AS "Position Slot",
                 p.full_name AS "Player Name",
                 p.position AS "Eligible Positions",
-                n.nation_name AS "Nation"
+                n.nation_name AS "Nation",
+                s.max_ovr AS "Peak OVR"
             FROM BestXIs b
             JOIN Players p ON b.player_id = p.player_id
             JOIN Nations n ON p.nation_id = n.nation_id
+            LEFT JOIN Stints s ON p.player_id = s.player_id
             WHERE b.xi_name = ?
+            GROUP BY b.slot_position
         """
         squad_df = pd.read_sql_query(detail_query, conn, params=(chosen_xi,))
-        st.subheader(f"Squad: {chosen_xi}")
-        st.table(squad_df)
+        
+        st.subheader(f"Squad Overview: {chosen_xi}")
+        if not squad_df.empty:
+            avg_rating = round(squad_df["Peak OVR"].mean(), 1)
+            st.info(f"📊 **Average Squad Rating:** {avg_rating} OVR")
+            st.table(squad_df)
+
+        with col_del:
+            st.write(" ")
+            st.write(" ")
+            if st.button("🗑️ Delete Squad", type="primary"):
+                conn.execute("DELETE FROM BestXIs WHERE xi_name = ?", (chosen_xi,))
+                conn.commit()
+                st.success(f"Deleted squad '{chosen_xi}'")
+                st.rerun()
     else:
         st.info("No Best XI squads saved yet.")
 
@@ -237,10 +349,8 @@ with tab5:
     st.header("✏️ Edit, Delete & Backup Data")
     
     sub_tab1, sub_tab2, sub_tab3 = st.tabs(["✏️ Edit Data", "🗑️ Delete Data", "💾 Backup Database"])
-    
     all_positions = ["GK", "CB", "LB", "RB", "LWB", "RWB", "CDM", "CM", "CAM", "LM", "RM", "LW", "RW", "ST", "CF"]
 
-    # --- SUB-TAB 1: EDIT DATA ---
     with sub_tab1:
         st.subheader("Edit Player Details")
         conn = get_connection()
@@ -306,38 +416,8 @@ with tab5:
         else:
             st.info("No players available to edit.")
 
-        st.divider()
-
-        col_t, col_n = st.columns(2)
-        with col_t:
-            st.subheader("Edit Team Name")
-            if not teams_df.empty:
-                team_to_edit = st.selectbox("Select Team to Rename", teams_df['team_name'], key="edit_t_select")
-                new_team_name = st.text_input("New Team Name", value=team_to_edit)
-                if st.button("Update Team Name"):
-                    if new_team_name and new_team_name != team_to_edit:
-                        cursor = conn.cursor()
-                        cursor.execute("UPDATE Teams SET team_name = ? WHERE team_name = ?", (new_team_name.strip(), team_to_edit))
-                        conn.commit()
-                        st.success(f"Renamed Team to '{new_team_name}'!")
-                        st.rerun()
-
-        with col_n:
-            st.subheader("Edit Nation Name")
-            if not nations_df.empty:
-                nation_to_edit = st.selectbox("Select Nation to Rename", nations_df['nation_name'], key="edit_n_select")
-                new_nation_name = st.text_input("New Nation Name", value=nation_to_edit)
-                if st.button("Update Nation Name"):
-                    if new_nation_name and new_nation_name != nation_to_edit:
-                        cursor = conn.cursor()
-                        cursor.execute("UPDATE Nations SET nation_name = ? WHERE nation_name = ?", (new_nation_name.strip(), nation_to_edit))
-                        conn.commit()
-                        st.success(f"Renamed Nation to '{new_nation_name}'!")
-                        st.rerun()
-
         conn.close()
 
-    # --- SUB-TAB 2: DELETE DATA ---
     with sub_tab2:
         col1, col2 = st.columns(2)
         conn = get_connection()
@@ -362,12 +442,9 @@ with tab5:
                     conn.commit()
                     st.success(f"Deleted {player_to_del}!")
                     st.rerun()
-            else:
-                st.info("No players to delete.")
 
         with col2:
             st.subheader("Delete Team or Nation")
-            
             del_teams_df = pd.read_sql_query("SELECT * FROM Teams ORDER BY team_name", conn)
             if not del_teams_df.empty:
                 team_to_del = st.selectbox("Select Team to Delete", del_teams_df['team_name'])
@@ -380,22 +457,8 @@ with tab5:
                     st.success(f"Deleted Team: {team_to_del}!")
                     st.rerun()
 
-            st.divider()
-
-            del_nations_df = pd.read_sql_query("SELECT * FROM Nations ORDER BY nation_name", conn)
-            if not del_nations_df.empty:
-                nation_to_del = st.selectbox("Select Nation to Delete", del_nations_df['nation_name'])
-                if st.button("❌ Delete Nation"):
-                    target_n_id = int(del_nations_df[del_nations_df['nation_name'] == nation_to_del]['nation_id'].values[0])
-                    cursor = conn.cursor()
-                    cursor.execute("DELETE FROM Nations WHERE nation_id = ?", (target_n_id,))
-                    conn.commit()
-                    st.success(f"Deleted Nation: {nation_to_del}!")
-                    st.rerun()
-
         conn.close()
 
-    # --- SUB-TAB 3: BACKUP DATABASE ---
     with sub_tab3:
         st.subheader("💾 Download Database Backup")
         st.write("Click below to download the latest copy of your database (`fifa_hof.db`) to your phone or PC.")
