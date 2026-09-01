@@ -230,28 +230,14 @@ with tab3:
         selected_player_ids = set()
         player_ovrs = []
 
-        # PITCH UI STYLING & BOARD
-        st.markdown("""
-        <style>
-        .pitch-zone {
-            background: rgba(27, 67, 50, 0.25);
-            border-radius: 8px;
-            padding: 8px 12px;
-            margin-bottom: 12px;
-            border-left: 4px solid #2d6a4f;
-        }
-        </style>
-        """, unsafe_allow_html=True)
-
-        st.markdown("### 🏟️ Tactical Pitch Board")
-        
+        # SELECTOR DROPDOWNS
         attack_slots = {k: v for k, v in slots_config.items() if v in ["LW", "RW", "ST", "CF"]}
         mid_slots = {k: v for k, v in slots_config.items() if v in ["CM", "CAM", "CDM", "LM", "RM"]}
         def_slots = {k: v for k, v in slots_config.items() if v in ["CB", "LB", "RB", "LWB", "RWB"]}
         gk_slots = {k: v for k, v in slots_config.items() if v == "GK"}
 
-        def render_slot_row(zone_name, slots_dict, icon):
-            st.markdown(f"<div class='pitch-zone'><b>{icon} {zone_name}</b></div>", unsafe_allow_html=True)
+        def render_slot_row_selectors(zone_name, slots_dict):
+            st.markdown(f"**{zone_name}**")
             cols = st.columns(max(len(slots_dict), 1))
             for idx, (slot_key, target_pos) in enumerate(slots_dict.items()):
                 with cols[idx]:
@@ -269,14 +255,96 @@ with tab3:
                         p_ovr = int(players_raw[players_raw['player_id'] == p_id]['max_ovr'].values[0])
                         player_ovrs.append(p_ovr)
 
-        render_slot_row("Attackers", attack_slots, "⚡")
-        render_slot_row("Midfielders", mid_slots, "⚙️")
-        render_slot_row("Defenders", def_slots, "🛡️")
-        render_slot_row("Goalkeeper", gk_slots, "🧤")
+        render_slot_row_selectors("Forwards Selection", attack_slots)
+        render_slot_row_selectors("Midfielders Selection", mid_slots)
+        render_slot_row_selectors("Defenders Selection", def_slots)
+        render_slot_row_selectors("Goalkeeper Selection", gk_slots)
 
         st.divider()
+
+        # --- VERTICAL PITCH VISUALIZER ---
+        st.markdown("""
+        <style>
+        .pitch-field {
+            background-color: #2d6a4f;
+            background-image: repeating-linear-gradient(0deg, #2d6a4f, #2d6a4f 30px, #40916c 30px, #40916c 60px);
+            border: 4px solid #ffffff;
+            border-radius: 10px;
+            position: relative;
+            padding: 20px 10px;
+            margin: 20px 0;
+            box-shadow: inset 0 0 10px rgba(0,0,0,0.5);
+        }
+        .pitch-line-center {
+            border-top: 2px solid rgba(255, 255, 255, 0.7);
+            margin: 25px 0;
+            position: relative;
+        }
+        .pitch-circle {
+            width: 70px;
+            height: 70px;
+            border: 2px solid rgba(255, 255, 255, 0.7);
+            border-radius: 50%;
+            position: absolute;
+            top: -36px;
+            left: 50%;
+            transform: translateX(-50%);
+        }
+        .pitch-box-top {
+            border: 2px solid rgba(255, 255, 255, 0.7);
+            border-top: none;
+            width: 140px;
+            height: 45px;
+            margin: -20px auto 10px auto;
+        }
+        .pitch-box-bottom {
+            border: 2px solid rgba(255, 255, 255, 0.7);
+            border-bottom: none;
+            width: 140px;
+            height: 45px;
+            margin: 10px auto -20px auto;
+        }
+        .player-card {
+            background: rgba(0, 0, 0, 0.75);
+            border: 1px solid #74c69d;
+            border-radius: 6px;
+            padding: 4px;
+            text-align: center;
+            color: #ffffff;
+            font-size: 11px;
+            margin: 2px;
+        }
+        .player-card-title { font-weight: bold; color: #d8f3dc; }
+        .player-card-sub { font-size: 9px; color: #b7e4c7; }
+        </style>
+        """, unsafe_allow_html=True)
+
+        st.markdown("### 🏟️ Tactical Pitch View")
+        st.markdown('<div class="pitch-field">', unsafe_allow_html=True)
+        st.markdown('<div class="pitch-box-top"></div>', unsafe_allow_html=True)
+
+        def render_pitch_tier(row_dict):
+            if row_dict:
+                cols = st.columns(len(row_dict))
+                for idx, (slot_key, target_pos) in enumerate(row_dict.items()):
+                    with cols[idx]:
+                        pid = squad_selection.get(slot_key)
+                        if pid:
+                            p_row = players_raw[players_raw['player_id'] == pid].iloc[0]
+                            st.markdown(f'<div class="player-card"><div class="player-card-title">{p_row["full_name"]}</div><div class="player-card-sub">📍 {slot_key} | {p_row["max_ovr"]}</div></div>', unsafe_allow_html=True)
+                        else:
+                            st.markdown(f'<div class="player-card"><div class="player-card-sub">📍 {slot_key} (Empty)</div></div>', unsafe_allow_html=True)
+
+        render_pitch_tier(attack_slots)
+        render_pitch_tier(mid_slots)
+        st.markdown('<div class="pitch-line-center"><div class="pitch-circle"></div></div>', unsafe_allow_html=True)
+        render_pitch_tier(def_slots)
+        render_pitch_tier(gk_slots)
+
+        st.markdown('<div class="pitch-box-bottom"></div>', unsafe_allow_html=True)
+        st.markdown('</div>', unsafe_allow_html=True)
+
         col_ovr, col_cap = st.columns(2)
-        
         with col_ovr:
             avg_ovr = round(sum(player_ovrs) / len(player_ovrs), 1) if player_ovrs else 0.0
             st.metric("⭐ Average Squad Rating", f"{avg_ovr} OVR" if avg_ovr > 0 else "N/A")
@@ -303,7 +371,7 @@ with tab3:
     conn.close()
 
 # -------------------------------------------------------------
-# TAB 4: VIEW SAVED BEST XIs
+# TAB 4: VIEW & EDIT SAVED BEST XIs
 # -------------------------------------------------------------
 with tab4:
     st.header("📋 Saved Best XIs")
@@ -319,6 +387,7 @@ with tab4:
             SELECT 
                 b.slot_position AS "Slot",
                 b.formation AS "Formation",
+                p.player_id AS "Player ID",
                 p.full_name AS "Player Name",
                 p.position AS "Positions",
                 n.nation_name AS "Nation",
@@ -339,19 +408,27 @@ with tab4:
             st.markdown(f"### 🏟️ {chosen_xi}")
             st.caption(f"⚙️ **System:** {formation_used} | ⭐ **Team Rating:** {avg_rating} OVR")
             
+            # --- SAVED SQUAD VERTICAL PITCH GRAPHIC ---
             st.markdown("""
             <style>
-            .pitch-card {
-                background: linear-gradient(135deg, #1b4332 0%, #081c15 100%);
-                border: 2px solid #52b788;
-                border-radius: 10px;
-                padding: 10px;
-                text-align: center;
-                margin-bottom: 10px;
-                color: white;
+            .pitch-field-saved {
+                background-color: #2d6a4f;
+                background-image: repeating-linear-gradient(0deg, #2d6a4f, #2d6a4f 35px, #40916c 35px, #40916c 70px);
+                border: 4px solid #ffffff;
+                border-radius: 12px;
+                padding: 25px 12px;
+                margin: 20px 0;
             }
-            .player-title { font-weight: bold; font-size: 14px; color: #d8f3dc; }
-            .player-sub { font-size: 11px; color: #b7e4c7; }
+            .saved-player-card {
+                background: rgba(10, 37, 23, 0.85);
+                border: 1px solid #95d5b2;
+                border-radius: 8px;
+                padding: 6px;
+                text-align: center;
+                color: #ffffff;
+            }
+            .sp-name { font-weight: bold; font-size: 12px; color: #d8f3dc; }
+            .sp-meta { font-size: 10px; color: #b7e4c7; }
             </style>
             """, unsafe_allow_html=True)
 
@@ -360,38 +437,77 @@ with tab4:
             def_df = squad_df[squad_df['Slot'].str.contains('CB|LB|RB|LWB|RWB', regex=True)]
             gk_df = squad_df[squad_df['Slot'].str.contains('GK', regex=True)]
 
-            def render_pitch_row(zone_title, row_df):
+            st.markdown('<div class="pitch-field-saved">', unsafe_allow_html=True)
+            st.markdown('<div class="pitch-box-top"></div>', unsafe_allow_html=True)
+
+            def render_pitch_tier_saved(row_df):
                 if not row_df.empty:
-                    st.markdown(f"**{zone_title}**")
                     cols = st.columns(len(row_df))
                     for idx, (_, row) in enumerate(row_df.iterrows()):
                         with cols[idx]:
                             st.markdown(f"""
-                            <div class="pitch-card">
-                                <div class="player-title">{row['Player Name']}</div>
-                                <div class="player-sub">📍 {row['Slot']} | 🌟 {row['Peak OVR']} OVR</div>
-                                <div class="player-sub">🏳️ {row['Nation']}</div>
+                            <div class="saved-player-card">
+                                <div class="sp-name">{row['Player Name']}</div>
+                                <div class="sp-meta">📍 {row['Slot']} | ⭐ {row['Peak OVR']}</div>
+                                <div class="sp-meta">🏳️ {row['Nation']}</div>
                             </div>
                             """, unsafe_allow_html=True)
 
-            render_pitch_row("⚡ Forwards", attack_df)
-            render_pitch_row("⚙️ Midfielders", mid_df)
-            render_pitch_row("🛡️ Defenders", def_df)
-            render_pitch_row("🧤 Goalkeeper", gk_df)
+            render_pitch_tier_saved(attack_df)
+            st.write("")
+            render_pitch_tier_saved(mid_df)
+            st.markdown('<div class="pitch-line-center"><div class="pitch-circle"></div></div>', unsafe_allow_html=True)
+            render_pitch_tier_saved(def_df)
+            st.write("")
+            render_pitch_tier_saved(gk_df)
 
-            st.divider()
+            st.markdown('<div class="pitch-box-bottom"></div>', unsafe_allow_html=True)
+            st.markdown('</div>', unsafe_allow_html=True)
 
-            with st.expander("📊 View Detailed Squad Table"):
-                st.table(squad_df[["Slot", "Player Name", "Positions", "Nation", "Peak OVR"]])
+            # --- EDIT SQUAD ACCORDION ---
+            with st.expander("✏️ Edit This Saved Best XI"):
+                with st.form(f"edit_squad_form_{chosen_xi}"):
+                    new_squad_title = st.text_input("Rename Squad", value=chosen_xi)
+                    all_players_pool = pd.read_sql_query("SELECT p.player_id, p.full_name, p.position, MAX(s.max_ovr) as max_ovr FROM Players p JOIN Stints s ON p.player_id = s.player_id GROUP BY p.player_id", conn)
+                    
+                    updated_slots_selection = {}
+                    for _, s_row in squad_df.iterrows():
+                        slot_name = s_row['Slot']
+                        curr_p_name = s_row['Player Name']
+                        
+                        eligible_pool = all_players_pool.copy()
+                        options_map = {f"{row['full_name']} ({row['position']} - OVR {row['max_ovr']})": row['player_id'] for _, row in eligible_pool.iterrows()}
+                        options_list = list(options_map.keys())
+                        
+                        default_idx = 0
+                        for idx, label in enumerate(options_list):
+                            if curr_p_name in label:
+                                default_idx = idx
+                                break
 
-        with col_del:
-            st.write(" ")
-            st.write(" ")
-            if st.button("🗑️ Delete Squad", type="primary"):
-                conn.execute("DELETE FROM BestXIs WHERE xi_name = ?", (chosen_xi,))
-                conn.commit()
-                st.success(f"Deleted squad '{chosen_xi}'")
-                st.rerun()
+                        chosen_player_label = st.selectbox(f"Slot: {slot_name}", options_list, index=default_idx, key=f"edit_slot_{slot_name}")
+                        updated_slots_selection[slot_name] = options_map[chosen_player_label]
+
+                    if st.form_submit_button("Save Squad Changes"):
+                        cursor = conn.cursor()
+                        cursor.execute("DELETE FROM BestXIs WHERE xi_name = ?", (chosen_xi,))
+                        for slot_k, p_id_val in updated_slots_selection.items():
+                            cursor.execute("""
+                                INSERT INTO BestXIs (xi_name, formation, slot_position, player_id)
+                                VALUES (?, ?, ?, ?)
+                            """, (new_squad_title.strip(), formation_used, slot_k, p_id_val))
+                        conn.commit()
+                        st.success(f"Successfully updated squad '{new_squad_title}'!")
+                        st.rerun()
+
+            with col_del:
+                st.write(" ")
+                st.write(" ")
+                if st.button("🗑️ Delete Squad", type="primary"):
+                    conn.execute("DELETE FROM BestXIs WHERE xi_name = ?", (chosen_xi,))
+                    conn.commit()
+                    st.success(f"Deleted squad '{chosen_xi}'")
+                    st.rerun()
     else:
         st.info("No Best XI squads saved yet. Build one in Tab 3!")
 
