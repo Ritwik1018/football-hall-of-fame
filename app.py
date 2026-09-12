@@ -14,6 +14,65 @@ def get_connection():
     conn.execute("PRAGMA foreign_keys = ON;")
     return conn
 
+# Database Schema Migration for Formation Column
+def init_db():
+    conn = get_connection()
+    cursor = conn.cursor()
+    
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS Nations (
+            nation_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            nation_name TEXT UNIQUE NOT NULL
+        )
+    """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS Teams (
+            team_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            team_name TEXT UNIQUE NOT NULL
+        )
+    """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS Players (
+            player_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            full_name TEXT NOT NULL,
+            nation_id INTEGER,
+            position TEXT,
+            FOREIGN KEY (nation_id) REFERENCES Nations(nation_id)
+        )
+    """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS Stints (
+            stint_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            player_id INTEGER,
+            team_id INTEGER,
+            max_ovr INTEGER,
+            FOREIGN KEY (player_id) REFERENCES Players(player_id),
+            FOREIGN KEY (team_id) REFERENCES Teams(team_id)
+        )
+    """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS BestXIs (
+            best_xi_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            xi_name TEXT NOT NULL,
+            formation TEXT,
+            slot_position TEXT NOT NULL,
+            player_id INTEGER,
+            formation_name TEXT DEFAULT 'Custom',
+            FOREIGN KEY (player_id) REFERENCES Players(player_id)
+        )
+    """)
+    
+    # Auto-add formation_name column if missing from existing database schema
+    cursor.execute("PRAGMA table_info(BestXIs)")
+    columns = [column[1] for column in cursor.fetchall()]
+    if "formation_name" not in columns:
+        cursor.execute("ALTER TABLE BestXIs ADD COLUMN formation_name TEXT DEFAULT 'Custom'")
+        
+    conn.commit()
+    conn.close()
+
+init_db()
+
 st.title("⚽ Football Hall of Fame Dashboard")
 
 # Navigation Tabs
@@ -187,12 +246,15 @@ with tab3:
     if players_raw.empty:
         st.warning("No players available for the selected criteria.")
     else:
-        default_title = f"Best XI - {selected_club_filter if selected_club_filter else selected_nation_filter if selected_nation_filter else 'All-Time'}"
-        xi_name = st.text_input("Squad Title", value=default_title)
+        col_name, col_form = st.columns([2, 1])
+        with col_name:
+            default_title = f"Best XI - {selected_club_filter if selected_club_filter else selected_nation_filter if selected_nation_filter else 'All-Time'}"
+            xi_name = st.text_input("Squad Title", value=default_title)
+        with col_form:
+            formation_input = st.text_input("Tactical Formation", value="4-3-3", placeholder="e.g. 4-3-3, 4-4-2, 3-5-2")
 
         st.caption("👇 Select a position for any grid box to assign a player to that slot on the pitch.")
 
-        # CSS styling for pitch background & visual cards
         st.markdown("""
         <style>
         .custom-pitch-bg {
@@ -266,7 +328,6 @@ with tab3:
         used_player_ids = set()
         squad_ovrs = []
 
-        # PITCH MATRIX BUILDER
         st.markdown('<div class="custom-pitch-bg">', unsafe_allow_html=True)
         st.markdown('<div class="pitch-goal-top"></div>', unsafe_allow_html=True)
 
@@ -317,7 +378,6 @@ with tab3:
         st.markdown('<div class="pitch-goal-bottom"></div>', unsafe_allow_html=True)
         st.markdown('</div>', unsafe_allow_html=True)
 
-        # SQUAD SAVE & SUMMARY
         col_ovr, col_cap = st.columns(2)
         with col_ovr:
             avg_ovr = round(sum(squad_ovrs) / len(squad_ovrs), 1) if squad_ovrs else 0.0
@@ -328,13 +388,14 @@ with tab3:
                 cursor = conn.cursor()
                 cursor.execute("DELETE FROM BestXIs WHERE xi_name = ?", (xi_name.strip(),))
                 
+                f_name = formation_input.strip() if formation_input else "Custom"
                 for box_id, s_data in squad_selection.items():
                     cursor.execute("""
-                        INSERT INTO BestXIs (xi_name, formation, slot_position, player_id)
-                        VALUES (?, ?, ?, ?)
-                    """, (xi_name.strip(), box_id, s_data["pos"], s_data["player_id"]))
+                        INSERT INTO BestXIs (xi_name, formation, slot_position, player_id, formation_name)
+                        VALUES (?, ?, ?, ?, ?)
+                    """, (xi_name.strip(), box_id, s_data["pos"], s_data["player_id"], f_name))
                 conn.commit()
-                st.success(f"Saved squad '{xi_name}' with {len(squad_selection)} players!")
+                st.success(f"Saved squad '{xi_name}' ({f_name}) with {len(squad_selection)} players!")
             else:
                 st.error("Select at least one position and player before saving.")
 
@@ -358,6 +419,7 @@ with tab4:
                 b.formation AS "box_id",
                 b.slot_position AS "pos",
                 b.player_id,
+                b.formation_name,
                 p.full_name AS "player_name",
                 p.position AS "positions",
                 n.nation_name AS "nation",
@@ -372,7 +434,8 @@ with tab4:
         squad_df = pd.read_sql_query(detail_query, conn, params=(chosen_xi,))
         
         if not squad_df.empty:
-            # Initialize edit mode toggle in session state
+            current_formation_name = squad_df["formation_name"].iloc[0] if "formation_name" in squad_df.columns and pd.notnull(squad_df["formation_name"].iloc[0]) else "Custom"
+            
             if "editing_squad" not in st.session_state:
                 st.session_state.editing_squad = False
 
@@ -395,9 +458,8 @@ with tab4:
                     st.rerun()
 
             avg_rating = round(squad_df["max_ovr"].mean(), 1)
-            st.markdown(f"### 🏟️ {chosen_xi} (⭐ {avg_rating} OVR)")
+            st.markdown(f"### 🏟️ {chosen_xi} — `{current_formation_name}` (⭐ {avg_rating} OVR)")
 
-            # Fetch all raw players for grid dropdown replacement during edit
             players_raw = pd.read_sql_query("""
                 SELECT p.player_id, p.full_name, p.position, n.nation_name, t.team_name, MAX(s.max_ovr) as max_ovr
                 FROM Players p
@@ -407,15 +469,18 @@ with tab4:
                 GROUP BY p.player_id
             """, conn)
 
-            # Map picked slots into lookup dictionary
             saved_matrix = {row['box_id']: row for _, row in squad_df.iterrows()}
 
-            # ---------------------------------------------------------
-            # EDIT MODE: Full interactive grid populated with saved data
-            # ---------------------------------------------------------
+            # EDIT MODE
             if st.session_state.editing_squad:
-                st.info("✏️ **Edit Mode:** Change grid positions or player selections below and click **Update Squad**.")
+                st.info("✏️ **Edit Mode:** Update your formation name, grid position slots, or player choices below.")
                 
+                col_ename, col_eform = st.columns([2, 1])
+                with col_ename:
+                    updated_xi_name = st.text_input("Squad Title", value=chosen_xi, key=f"rename_{chosen_xi}")
+                with col_eform:
+                    updated_formation_name = st.text_input("Tactical Formation", value=current_formation_name, key=f"reform_{chosen_xi}")
+
                 updated_squad = {}
                 used_pids = set()
 
@@ -433,7 +498,6 @@ with tab4:
                     for c in range(1, cols_per_row + 1):
                         box_id = f"R{r}C{c}"
                         with cols[c - 1]:
-                            # Pre-select position if existing box
                             default_pos = saved_matrix[box_id]['pos'] if box_id in saved_matrix else "-- None --"
                             default_pos_idx = (["-- None --"] + ALL_POSITIONS).index(default_pos) if default_pos in ALL_POSITIONS else 0
 
@@ -454,7 +518,6 @@ with tab4:
                                 p_map = {f"{row['full_name']} ({row['max_ovr']})": row['player_id'] for _, row in eligible.iterrows()}
                                 p_options = ["-- Select Player --"] + list(p_map.keys())
 
-                                # Pre-select player if previously assigned
                                 default_p_idx = 0
                                 if box_id in saved_matrix:
                                     existing_pid = saved_matrix[box_id]['player_id']
@@ -483,24 +546,23 @@ with tab4:
                 st.markdown('</div>', unsafe_allow_html=True)
 
                 if st.button("💾 Save Updated Squad", type="primary"):
-                    if updated_squad:
+                    if updated_squad and updated_xi_name:
                         cursor = conn.cursor()
                         cursor.execute("DELETE FROM BestXIs WHERE xi_name = ?", (chosen_xi,))
+                        f_fmt = updated_formation_name.strip() if updated_formation_name else "Custom"
                         for box_id, s_data in updated_squad.items():
                             cursor.execute("""
-                                INSERT INTO BestXIs (xi_name, formation, slot_position, player_id)
-                                VALUES (?, ?, ?, ?)
-                            """, (chosen_xi, box_id, s_data["pos"], s_data["player_id"]))
+                                INSERT INTO BestXIs (xi_name, formation, slot_position, player_id, formation_name)
+                                VALUES (?, ?, ?, ?, ?)
+                            """, (updated_xi_name.strip(), box_id, s_data["pos"], s_data["player_id"], f_fmt))
                         conn.commit()
                         st.session_state.editing_squad = False
-                        st.success(f"Successfully updated '{chosen_xi}'!")
+                        st.success(f"Successfully updated '{updated_xi_name}' ({f_fmt})!")
                         st.rerun()
                     else:
                         st.error("Select at least one position and player before saving.")
 
-            # ---------------------------------------------------------
-            # DISPLAY MODE: Clean pitch visualizer (picked boxes only)
-            # ---------------------------------------------------------
+            # DISPLAY MODE
             else:
                 st.markdown('<div class="custom-pitch-bg">', unsafe_allow_html=True)
                 st.markdown('<div class="pitch-goal-top"></div>', unsafe_allow_html=True)
