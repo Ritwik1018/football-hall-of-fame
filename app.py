@@ -180,9 +180,9 @@ with tab3:
         default_title = f"Best XI - {selected_club_filter if selected_club_filter else selected_nation_filter if selected_nation_filter else 'All-Time'}"
         xi_name = st.text_input("Squad Title", value=default_title)
 
-        st.caption("👇 **Instructions:** Select a position for any grid box to assign a player to that slot on the pitch.")
+        st.caption("👇 Select a position for any grid box to assign a player to that slot on the pitch.")
 
-        # CSS styling for pitch background
+        # CSS styling for pitch background & visual cards
         st.markdown("""
         <style>
         .custom-pitch-bg {
@@ -222,6 +222,33 @@ with tab3:
             left: 50%;
             transform: translateX(-50%);
         }
+        .view-player-badge {
+            background: #0d1f14;
+            border: 1.5px solid #2d6a4f;
+            border-radius: 8px;
+            padding: 8px 4px;
+            text-align: center;
+            color: #ffffff;
+            margin: 4px 0;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.4);
+        }
+        .view-player-name {
+            font-weight: 700;
+            font-size: 13px;
+            color: #ffffff;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .view-player-meta {
+            font-size: 11px;
+            color: #a3b18a;
+            font-weight: 600;
+        }
+        .view-player-flag {
+            font-size: 10px;
+            color: #dad7cd;
+        }
         </style>
         """, unsafe_allow_html=True)
 
@@ -229,11 +256,10 @@ with tab3:
         used_player_ids = set()
         squad_ovrs = []
 
-        # PITCH MATRIX WRAPPER
+        # PITCH MATRIX BUILDER
         st.markdown('<div class="custom-pitch-bg">', unsafe_allow_html=True)
         st.markdown('<div class="pitch-goal-top"></div>', unsafe_allow_html=True)
 
-        # 8 Rows, 5 Columns per row (Matching mockup)
         grid_rows = 8
         cols_per_row = 5
 
@@ -270,7 +296,10 @@ with tab3:
 
                         if player_choice != "-- Select Player --":
                             p_id = p_map[player_choice]
-                            squad_selection[f"{pos_choice}_{box_id}"] = p_id
+                            squad_selection[box_id] = {
+                                "pos": pos_choice,
+                                "player_id": p_id
+                            }
                             used_player_ids.add(p_id)
                             p_ovr = int(players_raw[players_raw['player_id'] == p_id]['max_ovr'].values[0])
                             squad_ovrs.append(p_ovr)
@@ -289,11 +318,11 @@ with tab3:
                 cursor = conn.cursor()
                 cursor.execute("DELETE FROM BestXIs WHERE xi_name = ?", (xi_name.strip(),))
                 
-                for slot_key, pid in squad_selection.items():
+                for box_id, s_data in squad_selection.items():
                     cursor.execute("""
                         INSERT INTO BestXIs (xi_name, formation, slot_position, player_id)
                         VALUES (?, ?, ?, ?)
-                    """, (xi_name.strip(), "Custom Grid", slot_key, pid))
+                    """, (xi_name.strip(), box_id, s_data["pos"], s_data["player_id"]))
                 conn.commit()
                 st.success(f"Saved squad '{xi_name}' with {len(squad_selection)} players!")
             else:
@@ -316,25 +345,24 @@ with tab4:
         
         detail_query = """
             SELECT 
-                b.slot_position AS "Slot",
-                p.full_name AS "Player Name",
-                p.position AS "Positions",
-                n.nation_name AS "Nation",
-                s.max_ovr AS "Peak OVR"
+                b.formation AS "box_id",
+                b.slot_position AS "pos",
+                p.full_name AS "player_name",
+                p.position AS "positions",
+                n.nation_name AS "nation",
+                s.max_ovr AS "max_ovr"
             FROM BestXIs b
             JOIN Players p ON b.player_id = p.player_id
             JOIN Nations n ON p.nation_id = n.nation_id
             LEFT JOIN Stints s ON p.player_id = s.player_id
             WHERE b.xi_name = ?
-            GROUP BY b.slot_position
+            GROUP BY b.formation
         """
         squad_df = pd.read_sql_query(detail_query, conn, params=(chosen_xi,))
         
         if not squad_df.empty:
-            avg_rating = round(squad_df["Peak OVR"].mean(), 1)
-            st.markdown(f"### 🏟️ {chosen_xi} (⭐ {avg_rating} OVR)")
-            st.dataframe(squad_df, use_container_width=True, hide_index=True)
-
+            avg_rating = round(squad_df["max_ovr"].mean(), 1)
+            
             with col_del:
                 st.write(" ")
                 st.write(" ")
@@ -343,6 +371,49 @@ with tab4:
                     conn.commit()
                     st.success(f"Deleted squad '{chosen_xi}'")
                     st.rerun()
+
+            st.markdown(f"### 🏟️ {chosen_xi} (⭐ {avg_rating} OVR)")
+
+            # Map picked slots into lookup dictionary
+            saved_matrix = {row['box_id']: row for _, row in squad_df.iterrows()}
+
+            # DISPLAY ONLY PICKED BADGES ON PITCH
+            st.markdown('<div class="custom-pitch-bg">', unsafe_allow_html=True)
+            st.markdown('<div class="pitch-goal-top"></div>', unsafe_allow_html=True)
+
+            grid_rows = 8
+            cols_per_row = 5
+
+            for r in range(1, grid_rows + 1):
+                if r == 5:
+                    st.markdown('<div class="pitch-center-line"><div class="pitch-center-circle"></div></div>', unsafe_allow_html=True)
+
+                cols = st.columns(cols_per_row)
+                for c in range(1, cols_per_row + 1):
+                    box_id = f"R{r}C{c}"
+                    with cols[c - 1]:
+                        if box_id in saved_matrix:
+                            p_info = saved_matrix[box_id]
+                            st.markdown(f"""
+                            <div class="view-player-badge">
+                                <div class="view-player-name">{p_info['player_name']}</div>
+                                <div class="view-player-meta">📍 {p_info['pos']} | ⭐ {p_info['max_ovr']}</div>
+                                <div class="view-player-flag">🏳️ {p_info['nation']}</div>
+                            </div>
+                            """, unsafe_allow_html=True)
+
+            st.markdown('<div class="pitch-goal-bottom"></div>', unsafe_allow_html=True)
+            st.markdown('</div>', unsafe_allow_html=True)
+
+            st.subheader("📋 Squad Roster Table")
+            display_table = squad_df[["pos", "player_name", "positions", "nation", "max_ovr"]].rename(columns={
+                "pos": "Position Slot",
+                "player_name": "Player Name",
+                "positions": "Eligible Positions",
+                "nation": "Nation",
+                "max_ovr": "Peak OVR"
+            })
+            st.dataframe(display_table, use_container_width=True, hide_index=True)
     else:
         st.info("No saved squads yet.")
 
