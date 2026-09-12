@@ -26,11 +26,21 @@ tab1, tab2, tab3, tab4, tab5 = st.tabs([
 ])
 
 POSITION_GROUPS = {
-    "GK": ["GK"], "CB": ["CB"], "LB": ["LB", "LWB"], "RB": ["RB", "RWB"],
-    "LWB": ["LWB", "LB"], "RWB": ["RWB", "RB"], "CDM": ["CDM", "CM"],
-    "CM": ["CM", "CDM", "CAM"], "CAM": ["CAM", "CM"], "LM": ["LM", "LW"],
-    "RM": ["RM", "RW"], "LW": ["LW", "LM"], "RW": ["RW", "RM"],
-    "ST": ["ST", "CF"], "CF": ["CF", "ST"]
+    "GK": ["GK"],
+    "CB": ["CB"],
+    "LB": ["LB", "LWB"],
+    "LWB": ["LWB", "LB"],
+    "RB": ["RB", "RWB"],
+    "RWB": ["RWB", "RB"],
+    "LM": ["LM", "LW"],
+    "LW": ["LW", "LM"],
+    "RM": ["RM", "RW"],
+    "RW": ["RW", "RM"],
+    "ST": ["ST", "CF"],
+    "CF": ["CF", "ST"],
+    "CDM": ["CDM"],
+    "CM": ["CM"],
+    "CAM": ["CAM"]
 }
 
 ALL_POSITIONS = ["GK", "CB", "LB", "RB", "LWB", "RWB", "CDM", "CM", "CAM", "LM", "RM", "LW", "RW", "ST", "CF"]
@@ -331,7 +341,7 @@ with tab3:
     conn.close()
 
 # -------------------------------------------------------------
-# TAB 4: VIEW SAVED BEST XIs
+# TAB 4: VIEW & EDIT SAVED BEST XIs
 # -------------------------------------------------------------
 with tab4:
     st.header("📋 Saved Best XIs")
@@ -339,7 +349,7 @@ with tab4:
     xi_list_df = pd.read_sql_query("SELECT DISTINCT xi_name FROM BestXIs", conn)
 
     if not xi_list_df.empty:
-        col_sel, col_del = st.columns([3, 1])
+        col_sel, col_edit, col_del = st.columns([3, 1, 1])
         with col_sel:
             chosen_xi = st.selectbox("🎯 Select Squad:", xi_list_df['xi_name'])
         
@@ -347,6 +357,7 @@ with tab4:
             SELECT 
                 b.formation AS "box_id",
                 b.slot_position AS "pos",
+                b.player_id,
                 p.full_name AS "player_name",
                 p.position AS "positions",
                 n.nation_name AS "nation",
@@ -361,59 +372,172 @@ with tab4:
         squad_df = pd.read_sql_query(detail_query, conn, params=(chosen_xi,))
         
         if not squad_df.empty:
-            avg_rating = round(squad_df["max_ovr"].mean(), 1)
-            
+            # Initialize edit mode toggle in session state
+            if "editing_squad" not in st.session_state:
+                st.session_state.editing_squad = False
+
+            with col_edit:
+                st.write(" ")
+                st.write(" ")
+                btn_label = "❌ Cancel Edit" if st.session_state.editing_squad else "✏️ Edit Squad"
+                if st.button(btn_label):
+                    st.session_state.editing_squad = not st.session_state.editing_squad
+                    st.rerun()
+
             with col_del:
                 st.write(" ")
                 st.write(" ")
                 if st.button("🗑️ Delete Squad", type="primary"):
                     conn.execute("DELETE FROM BestXIs WHERE xi_name = ?", (chosen_xi,))
                     conn.commit()
+                    st.session_state.editing_squad = False
                     st.success(f"Deleted squad '{chosen_xi}'")
                     st.rerun()
 
+            avg_rating = round(squad_df["max_ovr"].mean(), 1)
             st.markdown(f"### 🏟️ {chosen_xi} (⭐ {avg_rating} OVR)")
+
+            # Fetch all raw players for grid dropdown replacement during edit
+            players_raw = pd.read_sql_query("""
+                SELECT p.player_id, p.full_name, p.position, n.nation_name, t.team_name, MAX(s.max_ovr) as max_ovr
+                FROM Players p
+                JOIN Nations n ON p.nation_id = n.nation_id
+                JOIN Stints s ON p.player_id = s.player_id
+                JOIN Teams t ON s.team_id = t.team_id
+                GROUP BY p.player_id
+            """, conn)
 
             # Map picked slots into lookup dictionary
             saved_matrix = {row['box_id']: row for _, row in squad_df.iterrows()}
 
-            # DISPLAY ONLY PICKED BADGES ON PITCH
-            st.markdown('<div class="custom-pitch-bg">', unsafe_allow_html=True)
-            st.markdown('<div class="pitch-goal-top"></div>', unsafe_allow_html=True)
+            # ---------------------------------------------------------
+            # EDIT MODE: Full interactive grid populated with saved data
+            # ---------------------------------------------------------
+            if st.session_state.editing_squad:
+                st.info("✏️ **Edit Mode:** Change grid positions or player selections below and click **Update Squad**.")
+                
+                updated_squad = {}
+                used_pids = set()
 
-            grid_rows = 8
-            cols_per_row = 5
+                st.markdown('<div class="custom-pitch-bg">', unsafe_allow_html=True)
+                st.markdown('<div class="pitch-goal-top"></div>', unsafe_allow_html=True)
 
-            for r in range(1, grid_rows + 1):
-                if r == 5:
-                    st.markdown('<div class="pitch-center-line"><div class="pitch-center-circle"></div></div>', unsafe_allow_html=True)
+                grid_rows = 8
+                cols_per_row = 5
 
-                cols = st.columns(cols_per_row)
-                for c in range(1, cols_per_row + 1):
-                    box_id = f"R{r}C{c}"
-                    with cols[c - 1]:
-                        if box_id in saved_matrix:
-                            p_info = saved_matrix[box_id]
-                            st.markdown(f"""
-                            <div class="view-player-badge">
-                                <div class="view-player-name">{p_info['player_name']}</div>
-                                <div class="view-player-meta">📍 {p_info['pos']} | ⭐ {p_info['max_ovr']}</div>
-                                <div class="view-player-flag">🏳️ {p_info['nation']}</div>
-                            </div>
-                            """, unsafe_allow_html=True)
+                for r in range(1, grid_rows + 1):
+                    if r == 5:
+                        st.markdown('<div class="pitch-center-line"><div class="pitch-center-circle"></div></div>', unsafe_allow_html=True)
 
-            st.markdown('<div class="pitch-goal-bottom"></div>', unsafe_allow_html=True)
-            st.markdown('</div>', unsafe_allow_html=True)
+                    cols = st.columns(cols_per_row)
+                    for c in range(1, cols_per_row + 1):
+                        box_id = f"R{r}C{c}"
+                        with cols[c - 1]:
+                            # Pre-select position if existing box
+                            default_pos = saved_matrix[box_id]['pos'] if box_id in saved_matrix else "-- None --"
+                            default_pos_idx = (["-- None --"] + ALL_POSITIONS).index(default_pos) if default_pos in ALL_POSITIONS else 0
 
-            st.subheader("📋 Squad Roster Table")
-            display_table = squad_df[["pos", "player_name", "positions", "nation", "max_ovr"]].rename(columns={
-                "pos": "Position Slot",
-                "player_name": "Player Name",
-                "positions": "Eligible Positions",
-                "nation": "Nation",
-                "max_ovr": "Peak OVR"
-            })
-            st.dataframe(display_table, use_container_width=True, hide_index=True)
+                            pos_choice = st.selectbox(
+                                f"Edit Pos {box_id}", 
+                                ["-- None --"] + ALL_POSITIONS, 
+                                index=default_pos_idx,
+                                key=f"edit_pos_{chosen_xi}_{box_id}",
+                                label_visibility="collapsed"
+                            )
+
+                            if pos_choice != "-- None --":
+                                eligible = players_raw[
+                                    players_raw['position'].apply(lambda p: is_position_compatible(pos_choice, p)) &
+                                    (~players_raw['player_id'].isin(used_pids))
+                                ]
+                                
+                                p_map = {f"{row['full_name']} ({row['max_ovr']})": row['player_id'] for _, row in eligible.iterrows()}
+                                p_options = ["-- Select Player --"] + list(p_map.keys())
+
+                                # Pre-select player if previously assigned
+                                default_p_idx = 0
+                                if box_id in saved_matrix:
+                                    existing_pid = saved_matrix[box_id]['player_id']
+                                    for idx, (label, pid) in enumerate(p_map.items(), start=1):
+                                        if pid == existing_pid:
+                                            default_p_idx = idx
+                                            break
+
+                                player_choice = st.selectbox(
+                                    f"Edit Player {box_id}", 
+                                    p_options, 
+                                    index=default_p_idx,
+                                    key=f"edit_p_{chosen_xi}_{box_id}",
+                                    label_visibility="collapsed"
+                                )
+
+                                if player_choice != "-- Select Player --":
+                                    p_id = p_map[player_choice]
+                                    updated_squad[box_id] = {
+                                        "pos": pos_choice,
+                                        "player_id": p_id
+                                    }
+                                    used_pids.add(p_id)
+
+                st.markdown('<div class="pitch-goal-bottom"></div>', unsafe_allow_html=True)
+                st.markdown('</div>', unsafe_allow_html=True)
+
+                if st.button("💾 Save Updated Squad", type="primary"):
+                    if updated_squad:
+                        cursor = conn.cursor()
+                        cursor.execute("DELETE FROM BestXIs WHERE xi_name = ?", (chosen_xi,))
+                        for box_id, s_data in updated_squad.items():
+                            cursor.execute("""
+                                INSERT INTO BestXIs (xi_name, formation, slot_position, player_id)
+                                VALUES (?, ?, ?, ?)
+                            """, (chosen_xi, box_id, s_data["pos"], s_data["player_id"]))
+                        conn.commit()
+                        st.session_state.editing_squad = False
+                        st.success(f"Successfully updated '{chosen_xi}'!")
+                        st.rerun()
+                    else:
+                        st.error("Select at least one position and player before saving.")
+
+            # ---------------------------------------------------------
+            # DISPLAY MODE: Clean pitch visualizer (picked boxes only)
+            # ---------------------------------------------------------
+            else:
+                st.markdown('<div class="custom-pitch-bg">', unsafe_allow_html=True)
+                st.markdown('<div class="pitch-goal-top"></div>', unsafe_allow_html=True)
+
+                grid_rows = 8
+                cols_per_row = 5
+
+                for r in range(1, grid_rows + 1):
+                    if r == 5:
+                        st.markdown('<div class="pitch-center-line"><div class="pitch-center-circle"></div></div>', unsafe_allow_html=True)
+
+                    cols = st.columns(cols_per_row)
+                    for c in range(1, cols_per_row + 1):
+                        box_id = f"R{r}C{c}"
+                        with cols[c - 1]:
+                            if box_id in saved_matrix:
+                                p_info = saved_matrix[box_id]
+                                st.markdown(f"""
+                                <div class="view-player-badge">
+                                    <div class="view-player-name">{p_info['player_name']}</div>
+                                    <div class="view-player-meta">📍 {p_info['pos']} | ⭐ {p_info['max_ovr']}</div>
+                                    <div class="view-player-flag">🏳️ {p_info['nation']}</div>
+                                </div>
+                                """, unsafe_allow_html=True)
+
+                st.markdown('<div class="pitch-goal-bottom"></div>', unsafe_allow_html=True)
+                st.markdown('</div>', unsafe_allow_html=True)
+
+                st.subheader("📋 Squad Roster Table")
+                display_table = squad_df[["pos", "player_name", "positions", "nation", "max_ovr"]].rename(columns={
+                    "pos": "Position Slot",
+                    "player_name": "Player Name",
+                    "positions": "Eligible Positions",
+                    "nation": "Nation",
+                    "max_ovr": "Peak OVR"
+                })
+                st.dataframe(display_table, use_container_width=True, hide_index=True)
     else:
         st.info("No saved squads yet.")
 
